@@ -31,6 +31,9 @@ async function autoCheckIn() {
   try {
     const USERNAME = process.env.NATPIERCE_USERNAME;
     const PASSWORD = process.env.NATPIERCE_PASSWORD;
+    if (!USERNAME || !PASSWORD) {
+      throw new Error('缺少 NATPIERCE_USERNAME 或 NATPIERCE_PASSWORD，请检查 GitHub Actions Secrets 的名称和值');
+    }
     
     browser = await puppeteer.launch({ 
       headless: true, 
@@ -62,7 +65,7 @@ async function autoCheckIn() {
     try {
       await page.waitForFunction(() => window.location.href.includes('natpierce.cn') && !window.location.href.includes('login'), { timeout: 30000 });
     } catch (e) {
-      console.log('登录导航检查超时，继续...');
+      throw new Error('登录失败：仍停留在登录页，请检查账号密码或网站登录验证');
     }
     console.log(`当前URL: ${page.url()}`);
     
@@ -72,6 +75,14 @@ async function autoCheckIn() {
     }
     await delay(2000);
     
+    // 网站使用北京时间；尚未到可签到时间时正常结束，避免重复提交。
+    const signPageText = await page.evaluate(() => document.body.innerText);
+    const scheduledTime = signPageText.match(/下次可签到时间[：:]\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
+    if (scheduledTime && Date.parse(scheduledTime[1].replace(/\s+/, 'T') + '+08:00') > Date.now()) {
+      checkinResult = `尚未到可签到时间，下次可签到时间: ${scheduledTime[1]}`;
+      return;
+    }
+
     // 等待签到按钮（最多重试5次，每次失败后刷新页面）
     const maxRetries = 5;
     let selectorFound = false;
@@ -165,17 +176,18 @@ async function autoCheckIn() {
     } else {
       checkinResult = `签到失败: ${JSON.stringify(result)}`;
       console.log('签到失败:', result);
+      process.exitCode = 1;
     }
     
   } catch (error) {
     checkinResult = `签到出错: ${error.message}`;
     console.error('错误:', error.message);
+    process.exitCode = 1;
   } finally {
     if (browser) await browser.close();
+    // 即使提前结束，也输出结果供 workflow 提取。
+    console.log(`CHECKIN_RESULT: ${checkinResult}`);
   }
-  
-  // 输出结果供 workflow 提取
-  console.log(`CHECKIN_RESULT: ${checkinResult}`);
 }
 
 autoCheckIn();
