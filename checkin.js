@@ -75,14 +75,6 @@ async function autoCheckIn() {
     }
     await delay(2000);
     
-    // 网站使用北京时间；尚未到可签到时间时正常结束，避免重复提交。
-    const signPageText = await page.evaluate(() => document.body.innerText);
-    const scheduledTime = signPageText.match(/下次可签到时间[：:]\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
-    if (scheduledTime && Date.parse(scheduledTime[1].replace(/\s+/, 'T') + '+08:00') > Date.now()) {
-      checkinResult = `尚未到可签到时间，下次可签到时间: ${scheduledTime[1]}`;
-      return;
-    }
-
     // 等待签到按钮（最多重试5次，每次失败后刷新页面）
     const maxRetries = 5;
     let selectorFound = false;
