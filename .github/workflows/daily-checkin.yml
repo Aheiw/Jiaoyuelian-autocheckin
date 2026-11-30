@@ -4,7 +4,7 @@ name: Daily NatPierce Check-in
 on:
   workflow_dispatch: # 允许手动触发
   schedule:
-    - cron: '10 2 * * *' # 每天UTC时间02:10运行 (对应UTC+8的10:10，确保在可签到时间后)
+    - cron: '0 21 * * *' # 每天北京时间 05:00（UTC 前一天 21:00）
 
 jobs:
   check-in:
