@@ -1,61 +1,98 @@
-# .github/workflows/daily-checkin.yml
-name: Daily NatPierce Check-in
+name: NatPierce Check-in Scheduler
 
 on:
-  workflow_dispatch: # 允许手动触发
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'checkin 立即尝试；status 只同步网站时间；plan 按计划检查'
+        type: choice
+        default: checkin
+        options:
+          - checkin
+          - status
+          - plan
   schedule:
-    - cron: '0 21 * * *' # 每天北京时间 05:00（UTC 前一天 21:00）
+    # 只检查保存的计划；到网站下次允许时间 + 5 分钟后才登录签到。
+    # 重复检查可在 GitHub 丢失或延迟一次 schedule 时补跑。
+    - cron: '*/5 * * * *'
+
+permissions:
+  contents: write # 仅用于保存网站返回的下一次签到计划。
+
+concurrency:
+  group: natpierce-checkin
+  cancel-in-progress: false
 
 jobs:
   check-in:
-    runs-on: ubuntu-latest # 使用最新的Ubuntu环境
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v3 # 检出你的仓库代码
+      - name: Checkout latest schedule
+        uses: actions/checkout@v6
+        with:
+          ref: main # 排队后读取最新计划，避免按旧快照重复签到。
 
-    - name: Set up Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '18' # 或者你希望的Node.js版本
+      - name: Check saved execution target
+        id: schedule
+        env:
+          FORCE_CHECKIN: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'plan' }}
+        run: node scripts/schedule.js
 
-    - name: Install Node.js dependencies
-      run: npm install puppeteer # 安装puppeteer库
+      - name: Set up Node.js
+        if: steps.schedule.outputs.due == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
 
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.x' # Use the latest Python 3.x version
+      - name: Install Node.js dependencies
+        if: steps.schedule.outputs.due == 'true'
+        run: npm install puppeteer
 
-    - name: Install Python dependencies
-      run: pip install requests opencv-python numpy Pillow
+      - name: Set up Python
+        if: steps.schedule.outputs.due == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
 
-    - name: Run check-in and push notification script
-      id: checkin_and_notify_step # Renamed ID for clarity
-      env:
-        NATPIERCE_USERNAME: ${{ secrets.NATPIERCE_USERNAME }} # Pass username to checkin.js
-        NATPIERCE_PASSWORD: ${{ secrets.NATPIERCE_PASSWORD }} # Pass password to checkin.js
-        token: ${{ secrets.PUSHPLUS_TOKEN }} # From GitHub Secrets for PushPlus token
-      run: |
-        # Run checkin.js and capture its output
-        CHECKIN_EXIT=0
-        CHECKIN_OUTPUT=$(node checkin.js) || CHECKIN_EXIT=$?
-        CHECKIN_RESULT=$(echo "$CHECKIN_OUTPUT" | awk -F'CHECKIN_RESULT: ' '/CHECKIN_RESULT:/ {print $2}')
+      - name: Install Python dependencies
+        if: steps.schedule.outputs.due == 'true'
+        run: pip install requests opencv-python numpy Pillow
 
-        # Print the full output of checkin.js for debugging
-        echo "Full checkin.js output:"
-        echo "$CHECKIN_OUTPUT"
+      - name: Check website and capture actual result
+        if: steps.schedule.outputs.due == 'true'
+        id: checkin
+        env:
+          NATPIERCE_USERNAME: ${{ secrets.NATPIERCE_USERNAME }}
+          NATPIERCE_PASSWORD: ${{ secrets.NATPIERCE_PASSWORD }}
+          CHECKIN_MODE: ${{ inputs.mode || 'checkin' }}
+          token: ${{ secrets.PUSHPLUS_TOKEN }}
+        shell: bash
+        run: |
+          set +e
+          node checkin.js 2>&1 | tee "$RUNNER_TEMP/checkin.log"
+          CHECKIN_EXIT=${PIPESTATUS[0]}
+          set -e
+          echo "exit_code=$CHECKIN_EXIT" >> "$GITHUB_OUTPUT"
+          CHECKIN_RESULT=$(sed -n 's/^CHECKIN_RESULT: //p' "$RUNNER_TEMP/checkin.log" | tail -n 1)
+          if [ "$CHECKIN_MODE" != "status" ]; then
+            python push_notification.py "$CHECKIN_RESULT" || echo '::warning::签到通知发送失败，请查看实际签到结果。'
+          fi
 
-        # Print the extracted result
-        echo "Extracted CHECKIN_RESULT: $CHECKIN_RESULT"
+      - name: Save next execution target
+        if: always() && steps.checkin.outputs.exit_code != ''
+        shell: bash
+        run: |
+          git add -- checkin-state.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update check-in target from website [skip ci]'
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
 
-        # Run push_notification.py with the extracted result
-        python push_notification.py "$CHECKIN_RESULT"
-        exit "$CHECKIN_EXIT"
-
-    - name: Upload debug artifacts
-      if: failure()
-      uses: actions/upload-artifact@v4
-      with:
-        name: debug-artifacts
-        path: debug/
+      - name: Report actual check-in exit status
+        if: always() && steps.checkin.outputs.exit_code != ''
+        env:
+          CHECKIN_EXIT: ${{ steps.checkin.outputs.exit_code }}
+        run: exit "$CHECKIN_EXIT"
