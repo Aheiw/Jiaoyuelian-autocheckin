@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "siteNextEligibleAt": "2026-12-08 03:00:00",
-  "serviceExpiresAt": "2026-12-08 05:00:00",
-  "scheduledAt": "2026-12-07T19:05:00.000Z",
-  "lastCheckedAt": "2026-12-06T20:58:23.744Z",
-  "lastOutcome": "success",
+  "siteNextEligibleAt": "2026-12-09 05:00:00",
+  "serviceExpiresAt": "2026-12-09 07:00:00",
+  "scheduledAt": "2026-12-08T21:05:00.000Z",
+  "lastCheckedAt": "2026-12-08T01:50:15.087Z",
+  "lastOutcome": "not_due",
   "lastSuccessfulCheckinAt": "2026-12-06T20:58:23.744Z"
 }
