@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { armTimer, chooseWait, intervals } = require('../scripts/arm-timer');
+const { armTimer, chooseWait, timerWakeAt, intervals } = require('../scripts/arm-timer');
 const { readState, targetTime, isDue, buildState } = require('../scripts/schedule');
 
 test('successive wake-ups follow the changing site time across a month', () => {
@@ -23,24 +23,47 @@ test('successive wake-ups follow the changing site time across a month', () => {
 test('a failed or missing plan delays the next attempt', () => {
   assert.equal(chooseWait(10000000, 0, true), 30);
   assert.equal(chooseWait(undefined, 0, false), 30);
-  assert.equal(chooseWait(0, 1000, false), 30);
+  assert.equal(chooseWait(0, 1000, false), 5);
+  assert.equal(chooseWait(-1000, 0, false), 5);
 });
 
 test('a pending wake-up is reused by cron and manual plan runs', () => {
+  const created = new Date(Date.now() - 60000).toISOString();
+  const eligible = { workflow_runs: [] };
   for (const status of ['waiting', 'pending', 'queued', 'requested']) {
+    eligible.workflow_runs.push({
+      status, created_at: created, display_title: 'NatPierce wait 720 min', html_url: 'timer-link',
+    });
     const result = armTimer((_path, body) => {
       assert.equal(body, undefined);
-      return { workflow_runs: [{ status, html_url: 'timer-link' }] };
+      return eligible;
     });
     assert.match(result, /timer-link/);
   }
 });
 
-test('an already-awake runner does not block scheduling its successor', () => {
+test('a stale long timer does not block a new short retry or earlier plan', () => {
   const sent = [];
+  const planNow = targetTime(readState()) - 2 * 3600000;
   armTimer((_path, body) => {
     if (body) sent.push(body);
-    return { workflow_runs: [{ status: 'in_progress' }, { status: 'completed' }] };
-  }, targetTime(readState()) - 22 * 3600000, false);
-  assert.deepEqual(sent, [{ ref: 'main', inputs: { minutes: '1320' } }]);
+    return { workflow_runs: [{
+      status: 'waiting', created_at: new Date(planNow).toISOString(), display_title: 'NatPierce wait 1320 min',
+    }] };
+  }, planNow, false);
+  assert.deepEqual(sent, [{ ref: 'main', inputs: { minutes: '120' } }]);
+  sent.length = 0;
+  armTimer((_path, body) => {
+    if (body) sent.push(body);
+    return { workflow_runs: [{
+      status: 'waiting', created_at: new Date().toISOString(), display_title: 'NatPierce wait 1320 min',
+    }] };
+  }, Date.now(), true);
+  assert.deepEqual(sent, [{ ref: 'main', inputs: { minutes: '30' } }]);
+});
+
+test('pending timer estimates use their configured wait duration', () => {
+  const run = { created_at: '2026-12-14T06:00:00Z', display_title: 'NatPierce wait 1320 min' };
+  assert.equal(timerWakeAt(run), Date.parse('2026-12-15T04:00:00Z'));
+  assert.ok(Number.isNaN(timerWakeAt({ created_at: run.created_at, display_title: 'other' })));
 });

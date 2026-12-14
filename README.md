@@ -62,7 +62,7 @@ Secret: abc123def456ghi789
 1. 打开 **Settings → Secrets and variables → Actions → Variables**
 2. 添加 Repository variable：`NATPIERCE_TIMER`，值为 `true`
 3. 在 **Settings → Actions → General → Workflow permissions** 确认 Actions 可写入仓库内容
-4. 在 Actions 中启用两个工作流：**NatPierce Check-in Scheduler** 和 **NatPierce Wake-up**
+4. 在 Actions 中确认两个工作流已启用：**NatPierce Check-in Scheduler** 和 **NatPierce Wake-up**
 
 Wake-up 工作流使用 `natpierce-wait-*` 环境等待计时器。每次运行会重新检查时间，最长等待 22 小时；唤醒后再读最新签到计划。若签到失败，系统会延迟后重试；固定间隔 cron 是补跑保障。GitHub 仍可能延迟工作流，因此无法承诺精确到分钟。
 
@@ -78,10 +78,9 @@ Wake-up 工作流使用 `natpierce-wait-*` 环境等待计时器。每次运行�
 
 ### 方式一：手动触发
 
-1. 进入 **Actions** 选项卡
-2. 左侧选择 **Daily NatPierce Check-in**
-3. 点击右侧 **Run workflow** → **Run workflow**
-4. 等待运行完成，查看日志确认结果
+1. 进入 **Actions** 选项卡，选择 **NatPierce Check-in Scheduler**
+2. 点击右侧 **Run workflow**；选 `checkin` 可立即尝试，选 `plan` 可按网站时间检查
+3. 等待运行完成，查看摘要和日志中的实际结果
 
 ### 方式二：定时自动运行
 
