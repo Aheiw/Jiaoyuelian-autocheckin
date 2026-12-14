@@ -36,15 +36,16 @@
 3. 左侧菜单找到 **Secrets and variables** → **Actions**
 4. 点击 **New repository secret** 按钮
 
-### Step 2: 添加以下 3 个 Secrets
+### Step 2: 添加账号 Secrets（推送可选）
 
 | 名称 | 值 | 说明 |
 |------|-----|------|
 | `NATPIERCE_USERNAME` | 你的手机号或邮箱 | 皎月连登录账号 |
 | `NATPIERCE_PASSWORD` | 你的密码 |  |
-| `PUSHPLUS_TOKEN` | 你的 Token | 从 PushPlus 公众号获取 |
 
-**添加示例：**
+如需微信通知，再添加 `PUSHPLUS_TOKEN`（从 PushPlus 公众号获取）。不配置此项不会影响自动签到与续期，只是不发送微信推送。
+
+**账号 Secrets 示例：**
 
 ```
 Name: NATPIERCE_USERNAME
@@ -52,9 +53,6 @@ Secret: your_email@example.com
 
 Name: NATPIERCE_PASSWORD  
 Secret: YourPassword123.
-
-Name: PUSHPLUS_TOKEN
-Secret: abc123def456ghi789
 ```
 
 ### Step 3: 启用自动接力
