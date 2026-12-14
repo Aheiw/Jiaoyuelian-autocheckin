@@ -4,9 +4,26 @@ const fs = require('fs');
 const https = require('https');
 const http = require('http');
 const { execSync } = require('child_process');
-const { parseSiteStatus, parseSiteTime, recordSiteSchedule } = require('./scripts/schedule');
+const { parseSiteStatus, validateRenewal, recordSiteSchedule } = require('./scripts/schedule');
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function readRenewal(page, before) {
+  // 网站可能先返回成功，再更新页面。只重读状态，不重复提交。
+  for (const wait of [1000, 3000, 6000]) {
+    await delay(wait);
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+      await delay(2000);
+      const after = parseSiteStatus(await page.evaluate(() => document.body.innerText));
+      validateRenewal(before, after);
+      return after;
+    } catch (error) {
+      console.log(`等待网站更新签到时间：${error.message}`);
+    }
+  }
+  throw new Error('网站返回成功，刷新后仍不能确认签到已生效');
+}
 
 function downloadImage(url, filepath) {
   return new Promise((resolve, reject) => {
@@ -188,30 +205,15 @@ async function autoCheckIn() {
 
     console.log('API返回:', JSON.stringify(result));
 
-    // 签到成功后刷新页面获取最新的下次可签到时间
     if (Number(result.code) === 200) {
-      console.log('签到成功，刷新页面获取最新时间...');
-      await delay(1000);
-      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
-      await delay(2000);
-    }
-
-    // 获取最终状态
-    const beforeStatus = siteStatus;
-    siteStatus = parseSiteStatus(await page.evaluate(() => document.body.innerText));
-    const nextTime = siteStatus.siteNextEligibleAt || '未知';
-
-    if (Number(result.code) === 200) {
-      parseSiteTime(siteStatus.siteNextEligibleAt);
-      if (beforeStatus.serviceExpiresAt && siteStatus.serviceExpiresAt <= beforeStatus.serviceExpiresAt) {
-        throw new Error('网站返回成功，但刷新后的服务到期时间未更新，不能确认签到已生效');
-      }
+      siteStatus = await readRenewal(page, siteStatus);
       outcome = 'success';
-      checkinResult = `签到成功！下次可签到时间: ${nextTime}`;
+      checkinResult = `签到成功！下次可签到时间: ${siteStatus.siteNextEligibleAt}，服务到期时间: ${siteStatus.serviceExpiresAt}`;
       console.log('签到成功!');
     } else if (result.message && result.message.includes('服务尚未到期')) {
+      siteStatus = parseSiteStatus(await page.evaluate(() => document.body.innerText));
       outcome = 'not_due';
-      checkinResult = `未签到：${result.message}，下次可签到时间: ${nextTime}`;
+      checkinResult = `未签到：${result.message}，下次可签到时间: ${siteStatus.siteNextEligibleAt}`;
       process.exitCode = 2;
     } else {
       checkinResult = `签到失败: ${JSON.stringify(result)}`;
@@ -233,6 +235,7 @@ async function autoCheckIn() {
         const state = recordSiteSchedule(siteStatus, outcome);
         console.log(`下次执行目标（网站允许时间 + 5 分钟）：${state.scheduledAt}`);
       } catch (error) {
+        outcome = 'error';
         checkinResult += `；保存下一次计划失败: ${error.message}`;
         process.exitCode = 1;
       }

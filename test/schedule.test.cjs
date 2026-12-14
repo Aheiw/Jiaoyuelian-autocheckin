@@ -1,6 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseSiteTime, parseSiteStatus, buildState, isDue } = require('../scripts/schedule');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { parseSiteTime, parseSiteStatus, buildState, isDue, validateRenewal, recordSiteSchedule, readState } = require('../scripts/schedule');
 
 test('website China time plus five minutes is converted to UTC', () => {
   const state = buildState({ siteNextEligibleAt: '2026-12-03 18:00:00' }, 'status_only');
@@ -43,4 +46,29 @@ test('reads times from visible site text', () => {
   assert.deepEqual(parseSiteStatus('服务到期时间：2026-12-03 20:00:00\n下次可签到时间：2026-12-03 18:00:00'), {
     serviceExpiresAt: '2026-12-03 20:00:00', siteNextEligibleAt: '2026-12-03 18:00:00',
   });
+});
+
+test('an expired account without an old expiry must still show two new times', () => {
+  const before = { siteNextEligibleAt: '2026-12-14 10:00:00', serviceExpiresAt: '' };
+  const after = { siteNextEligibleAt: '2026-12-15 13:00:00', serviceExpiresAt: '2026-12-15 15:00:00' };
+  const now = Date.parse('2026-12-14T06:17:31Z');
+  validateRenewal(before, after, now);
+  for (const changed of [{ serviceExpiresAt: '' }, { serviceExpiresAt: after.siteNextEligibleAt },
+    { siteNextEligibleAt: before.siteNextEligibleAt }, { siteNextEligibleAt: '2026-12-14 11:00:00' }]) {
+    assert.throws(() => validateRenewal(before, { ...after, ...changed }, now));
+  }
+});
+
+test('a stale refusal is a retry, not a valid new plan', () => {
+  const now = new Date('2026-12-14T06:17:31Z');
+  assert.throws(() => buildState({ siteNextEligibleAt: '2026-12-14 10:00:00' }, 'not_due', {}, now));
+});
+
+test('a valid site refresh can repair malformed local JSON', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'checkin-state-'));
+  const file = path.join(dir, 'state.json');
+  t.after(() => { fs.unlinkSync(file); fs.rmdirSync(dir); });
+  fs.writeFileSync(file, '{');
+  recordSiteSchedule({ siteNextEligibleAt: '2026-12-15 13:00:00' }, 'status_only', file);
+  assert.equal(readState(file).scheduledAt, '2026-12-15T05:05:00.000Z');
 });

@@ -1,0 +1,38 @@
+name: NatPierce Wake-up
+run-name: 'NatPierce wait ${{ inputs.minutes }} min'
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: GitHub environment wait timer (minutes)
+        type: choice
+        required: true
+        options: ['5', '10', '30', '60', '120', '360', '720', '1320']
+
+permissions:
+  actions: write
+
+jobs:
+  wake:
+    if: github.ref == 'refs/heads/main' && vars.NATPIERCE_TIMER == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment:
+      name: natpierce-wait-${{ inputs.minutes }}
+      deployment: false
+    steps:
+      - name: Verify timer and recheck the latest plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINUTES: ${{ inputs.minutes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$MINUTES" in 5|10|30|60|120|360|720|1320) ;; *) exit 1 ;; esac
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          if (( $(date +%s) - $(date -d "$created" +%s) < MINUTES * 60 - 5 )); then
+            echo '::error::等待时间不足，停止自动唤醒。请检查 Environment wait timer 配置。'
+            exit 1
+          fi
+          gh workflow run daily-checkin.yml -R "$GITHUB_REPOSITORY" --ref main -f mode=plan

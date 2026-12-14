@@ -20,8 +20,25 @@ function parseSiteStatus(text) {
   return { siteNextEligibleAt: match('下次可签到时间'), serviceExpiresAt: match('服务到期时间') };
 }
 
+function targetTime(state) {
+  return parseSiteTime(state.siteNextEligibleAt) + FIVE_MINUTES;
+}
+
+function validateRenewal(before, after, now = Date.now()) {
+  const next = parseSiteTime(after.siteNextEligibleAt);
+  const expires = parseSiteTime(after.serviceExpiresAt);
+  if (next <= now || expires <= next ||
+      (before.siteNextEligibleAt && next <= parseSiteTime(before.siteNextEligibleAt)) ||
+      (before.serviceExpiresAt && expires <= parseSiteTime(before.serviceExpiresAt))) {
+    throw new Error('网站时间未更新，不能确认签到已生效');
+  }
+}
+
 function buildState(siteStatus, outcome, previous = {}, now = new Date()) {
-  const scheduledAt = new Date(parseSiteTime(siteStatus.siteNextEligibleAt) + FIVE_MINUTES).toISOString();
+  const scheduledAt = new Date(targetTime(siteStatus)).toISOString();
+  if (outcome === 'not_due' && targetTime(siteStatus) <= now.getTime()) {
+    throw new Error('网站尚未允许签到，未获取到新的计划时间');
+  }
   return {
     version: 1,
     ...siteStatus,
@@ -38,16 +55,20 @@ function readState(file = statePath) {
 
 function recordSiteSchedule(siteStatus, outcome, file = statePath) {
   let previous = {};
-  if (fs.existsSync(file)) previous = readState(file);
+  try {
+    previous = readState(file) || {};
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error.code !== 'ENOENT') throw error;
+  }
   const state = buildState(siteStatus, outcome, previous);
-  fs.writeFileSync(file, JSON.stringify(state, null, 2) + '\n');
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');
+  fs.renameSync(`${file}.tmp`, file);
   return state;
 }
 
 function isDue(state, now = Date.now()) {
   // Recalculate from the website value, so a stale or corrupt saved target cannot delay a check-in.
-  const scheduledAt = parseSiteTime(state.siteNextEligibleAt) + FIVE_MINUTES;
-  return now >= scheduledAt;
+  return now >= targetTime(state);
 }
 
 function gate() {
@@ -62,12 +83,12 @@ function gate() {
     due = true;
   }
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `due=${due}\n`);
-  console.log(due ? '已到计划时间，执行网站检查。' : `尚未到计划时间。下次执行目标：${state.scheduledAt}（网站允许时间 + 5 分钟）`);
+  console.log(due ? '执行网站检查。' : `尚未到计划时间。下次执行目标：${new Date(targetTime(state)).toISOString()}（网站允许时间 + 5 分钟）`);
   if (!due && process.env.GITHUB_STEP_SUMMARY) {
-    const target = new Date(parseSiteTime(state.siteNextEligibleAt) + FIVE_MINUTES + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+    const target = new Date(targetTime(state) + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `本次只检查计划，未登录、未签到。\n\n网站允许时间：${state.siteNextEligibleAt}（北京时间）\n\n下次执行目标：${target}（北京时间，网站允许时间 + 5 分钟）\n`);
   }
 }
 
 if (require.main === module) gate();
-module.exports = { parseSiteTime, parseSiteStatus, buildState, readState, recordSiteSchedule, isDue };
+module.exports = { parseSiteTime, parseSiteStatus, targetTime, validateRenewal, buildState, readState, recordSiteSchedule, isDue };
