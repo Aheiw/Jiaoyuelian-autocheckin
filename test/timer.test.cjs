@@ -28,7 +28,8 @@ test('a failed or missing plan delays the next attempt', () => {
 });
 
 test('a pending wake-up is reused by cron and manual plan runs', () => {
-  const created = new Date(Date.now() - 60000).toISOString();
+  const now = Date.parse('2026-12-14T07:00:00Z');
+  const created = new Date(now - 60000).toISOString();
   const eligible = { workflow_runs: [] };
   for (const status of ['waiting', 'pending', 'queued', 'requested']) {
     eligible.workflow_runs.push({
@@ -37,7 +38,7 @@ test('a pending wake-up is reused by cron and manual plan runs', () => {
     const result = armTimer((_path, body) => {
       assert.equal(body, undefined);
       return eligible;
-    });
+    }, now, false);
     assert.match(result, /timer-link/);
   }
 });
